@@ -44,7 +44,7 @@ describe("platform cost routes", () => {
     expect((await platform.app.request("/v1/admin/cost/price-book", { method: "POST" })).status).toBe(401);
   });
 
-  it("returns a priced summary labelled as an estimate, with its reasons", async () => {
+  it("returns a priced summary labelled as modeled, with its reasons", async () => {
     // Any request before the summary is counted by the platform meter.
     await platform.app.request("/health");
     const token = await ownerToken();
@@ -54,8 +54,9 @@ describe("platform cost routes", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.source).toBe("memory");
-    expect(body.accuracy.level).toBe("estimate");
-    expect(body.accuracy.reasons.join(" ")).toContain("not synced");
+    expect(body.accuracy.level).toBe("modeled");
+    expect(body.accuracy.reasons.join(" ")).toContain("modeled market rate card");
+    expect(body.accuracy.reasons.join(" ").toLowerCase()).not.toContain("reconcil");
     expect(typeof body.totalUsd).toBe("string");
     expect(body.totalMicros).toBeGreaterThanOrEqual(0);
     expect(body.counters.requestsRead).toBeGreaterThanOrEqual(1);
@@ -75,7 +76,7 @@ describe("platform cost routes", () => {
     expect(body.note).toContain("No durable buckets");
   });
 
-  it("serves the price book with the shipped vendor rates", async () => {
+  it("serves the price book with the shipped modeled rates", async () => {
     const token = await ownerToken();
     const res = await platform.app.request("/v1/admin/cost/price-book", {
       headers: { authorization: `Bearer ${token}` },
@@ -84,7 +85,10 @@ describe("platform cost routes", () => {
     const body = await res.json();
     expect(body.source).toBe("memory");
     expect(body.entries.length).toBeGreaterThanOrEqual(10);
-    expect(body.entries.map((entry: { sku: string }) => entry.sku)).toContain("neon_compute");
+    const skus = body.entries.map((entry: { sku: string }) => entry.sku);
+    expect(skus).toContain("database_compute");
+    expect(skus).not.toContain("neon_compute");
+    expect(body.entries.every((entry: { provider: string }) => entry.provider === "cloud")).toBe(true);
   });
 
   it("refuses a price-book write without a PostgreSQL control store, and for read-only operators", async () => {
@@ -93,13 +97,13 @@ describe("platform cost routes", () => {
       method: "POST",
       headers: { authorization: `Bearer ${readonly}`, "content-type": "application/json" },
       body: JSON.stringify({
-        provider: "vercel",
-        sku: "cdn_requests",
+        provider: "cloud",
+        sku: "http_requests",
         unit: "request",
         unitSize: 1_000_000,
         priceMicros: 2_500_000,
         includedUnits: 10_000_000,
-        sourceUrl: "https://vercel.com/pricing",
+        sourceUrl: "internal:modeled-market-average",
       }),
     };
     expect((await platform.app.request("/v1/admin/cost/price-book", payload)).status).toBe(403);
@@ -118,7 +122,7 @@ describe("platform cost routes", () => {
     const res = await platform.app.request("/v1/admin/cost/price-book", {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ provider: "vercel" }),
+      body: JSON.stringify({ provider: "cloud" }),
     });
     expect(res.status).toBe(400);
     expect((await res.json()).error.code).toBe("INVALID_ARGUMENT");
@@ -134,5 +138,8 @@ describe("platform cost routes", () => {
     expect(body.projects).toEqual([]);
     expect(body.from).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(body.to).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // The fixed floor is reported separately and is not allocated to nothing.
+    expect(body.fixedMicros).toBeGreaterThan(0);
+    expect(body.allocateFixed).toBe(false);
   });
 });

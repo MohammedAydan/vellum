@@ -2,9 +2,15 @@
  * `@vellum/billing/src/platform-cost.ts`
  *
  * Prices metered platform usage against a versioned price book. This is the
- * platform's own operating cost (Vercel + Neon), deliberately separate from the
- * customer plan quotas in `billing-calculator.ts`: the plan table is what a
- * customer is charged, this is what running the platform actually costs.
+ * platform's own operating cost, deliberately separate from the customer plan
+ * quotas in `billing-calculator.ts`: the plan table is what a customer is
+ * charged, this is what running the platform actually costs.
+ *
+ * The rate card is vendor-neutral on purpose. It holds modeled market unit
+ * prices for the resource classes the platform consumes (requests, compute,
+ * server hours, egress, database compute/storage/network), so the number does
+ * not depend on any one hosting or database vendor, and the main admin can edit
+ * every rate from the console.
  *
  * All money is integer micro-USD (1 USD = 1_000_000 micros). Every division is
  * ceiling division on integers, so a cost is never silently rounded down and no
@@ -99,14 +105,6 @@ export function priceUsage(
   return { lines, totalMicros, unpricedSkus };
 }
 
-/** Fixed monthly charges (seats, subscriptions) as their own priced line. */
-export function priceFixedMonthly(
-  seats: number,
-  prices: readonly PriceBookEntry[]
-): PlatformCostResult {
-  return priceUsage({ pro_seat: safeQuantity(seats) }, prices);
-}
-
 /** Format micro-USD as a plain decimal string with up to six decimals. */
 export function usdFromMicros(micros: number): string {
   const value = Number.isFinite(micros) ? Math.max(0, Math.trunc(micros)) : 0;
@@ -118,21 +116,21 @@ export function usdFromMicros(micros: number): string {
 }
 
 /**
- * The price book the platform starts with, mirroring the seed in control
- * migration 0021. Used for the in-memory control store (tests, offline mode);
+ * The price book the platform starts with, mirroring the generic seed in control
+ * migration 0022. Used for the in-memory control store (tests, offline mode);
  * PostgreSQL remains the source of truth in production.
  */
 export const DEFAULT_PLATFORM_PRICE_BOOK: readonly PriceBookEntry[] = [
-  { provider: "vercel", sku: "pro_seat", unit: "seat_month", unitSize: 1, priceMicros: 20_000_000, includedUnits: 0 },
-  { provider: "vercel", sku: "cdn_requests", unit: "request", unitSize: 1_000_000, priceMicros: 2_000_000, includedUnits: 10_000_000 },
-  { provider: "vercel", sku: "fast_data_transfer", unit: "byte", unitSize: 1_000_000_000, priceMicros: 150_000, includedUnits: 1_099_511_627_776 },
-  { provider: "vercel", sku: "function_invocations", unit: "invocation", unitSize: 1_000_000, priceMicros: 600_000, includedUnits: 1_000_000 },
-  { provider: "vercel", sku: "fluid_active_cpu", unit: "cpu_ms", unitSize: 3_600_000, priceMicros: 128_000, includedUnits: 14_400_000 },
-  { provider: "vercel", sku: "provisioned_memory", unit: "gb_hour", unitSize: 1, priceMicros: 10_600, includedUnits: 360 },
-  { provider: "neon", sku: "neon_compute", unit: "cu_hour", unitSize: 1, priceMicros: 106_000, includedUnits: 0 },
-  { provider: "neon", sku: "neon_storage", unit: "byte_month", unitSize: 1_000_000_000, priceMicros: 350_000, includedUnits: 0 },
-  { provider: "neon", sku: "neon_history", unit: "byte_month", unitSize: 1_000_000_000, priceMicros: 200_000, includedUnits: 0 },
-  { provider: "neon", sku: "neon_network", unit: "byte", unitSize: 1_000_000_000, priceMicros: 100_000, includedUnits: 500_000_000_000 },
+  { provider: "cloud", sku: "platform_base_fee", unit: "month", unitSize: 1, priceMicros: 2_000_000, includedUnits: 0 },
+  { provider: "cloud", sku: "server_instance_hour", unit: "hour", unitSize: 1, priceMicros: 45_000, includedUnits: 0 },
+  { provider: "cloud", sku: "http_requests", unit: "request", unitSize: 1_000_000, priceMicros: 900_000, includedUnits: 0 },
+  { provider: "cloud", sku: "compute_invocations", unit: "invocation", unitSize: 1_000_000, priceMicros: 200_000, includedUnits: 0 },
+  { provider: "cloud", sku: "compute_cpu_hour", unit: "cpu_ms", unitSize: 3_600_000, priceMicros: 50_000, includedUnits: 0 },
+  { provider: "cloud", sku: "compute_memory_gb_hour", unit: "gb_hour", unitSize: 1, priceMicros: 6_000, includedUnits: 0 },
+  { provider: "cloud", sku: "network_egress", unit: "byte", unitSize: 1_000_000_000, priceMicros: 90_000, includedUnits: 0 },
+  { provider: "cloud", sku: "database_compute", unit: "cu_hour", unitSize: 1, priceMicros: 120_000, includedUnits: 0 },
+  { provider: "cloud", sku: "database_storage", unit: "byte_month", unitSize: 1_000_000_000, priceMicros: 115_000, includedUnits: 0 },
+  { provider: "cloud", sku: "database_network", unit: "byte", unitSize: 1_000_000_000, priceMicros: 90_000, includedUnits: 0 },
 ];
 
 /** Where a number came from: our own counters, or a derived estimate. */
@@ -160,20 +158,63 @@ export function quantitiesFromCounters(counters: PlatformUsageCounters): {
 } {
   const requests = Math.max(0, counters.requestsRead) + Math.max(0, counters.requestsWrite) + Math.max(0, counters.requestsOther);
   const quantities: Record<string, number> = {
-    cdn_requests: requests,
-    function_invocations: requests,
-    fluid_active_cpu: Math.max(0, counters.cpuMs),
-    fast_data_transfer: Math.max(0, counters.bytesOut),
+    http_requests: requests,
+    compute_invocations: requests,
+    compute_cpu_hour: Math.max(0, counters.cpuMs),
+    network_egress: Math.max(0, counters.bytesOut),
   };
   const basis: Record<string, CostBasis> = {
-    cdn_requests: "meter",
-    function_invocations: "meter",
-    fluid_active_cpu: "meter",
-    fast_data_transfer: "meter",
+    http_requests: "meter",
+    compute_invocations: "meter",
+    compute_cpu_hour: "meter",
+    network_egress: "meter",
   };
   if (counters.storageBytes !== undefined && counters.storageBytes > 0) {
-    quantities["neon_storage"] = Math.trunc(counters.storageBytes);
-    basis["neon_storage"] = "estimate";
+    quantities["database_storage"] = Math.trunc(counters.storageBytes);
+    basis["database_storage"] = "estimate";
   }
   return { quantities, basis };
+}
+
+/**
+ * Fixed monthly floor, priced as its own line rather than spread over projects:
+ * one platform base fee and one small always-on server for 730 hours.
+ */
+export const FIXED_MONTHLY_QUANTITIES: Readonly<Record<string, number>> = {
+  platform_base_fee: 1,
+  server_instance_hour: 730,
+};
+
+/**
+ * Spread a fixed monthly cost across projects in proportion to what each one
+ * spent. Integer largest-remainder division, so the parts always add up to the
+ * whole and no micro-USD is lost to rounding.
+ */
+export function allocateFixedCost(
+  totalFixedMicros: number,
+  projectCosts: readonly number[]
+): number[] {
+  const fixed = Number.isFinite(totalFixedMicros) ? Math.max(0, Math.trunc(totalFixedMicros)) : 0;
+  const costs = projectCosts.map((cost) => (Number.isFinite(cost) && cost > 0 ? Math.trunc(cost) : 0));
+  const total = costs.reduce((sum, cost) => sum + cost, 0);
+  if (fixed === 0 || total === 0) return costs.map(() => 0);
+  const bigFixed = BigInt(fixed);
+  const bigTotal = BigInt(total);
+  const shares = costs.map((cost) => Number((bigFixed * BigInt(cost)) / bigTotal));
+  const remainders = costs.map((cost, index) => bigFixed * BigInt(cost) - BigInt(shares[index]!) * bigTotal);
+  let handed = shares.reduce((sum, share) => sum + share, 0);
+  const order = costs
+    .map((_, index) => index)
+    .sort((a, b) => {
+      const left = remainders[a]!;
+      const right = remainders[b]!;
+      if (left === right) return costs[b]! - costs[a]!;
+      return left > right ? -1 : 1;
+    });
+  for (const index of order) {
+    if (handed >= fixed) break;
+    shares[index] = shares[index]! + 1;
+    handed += 1;
+  }
+  return shares;
 }

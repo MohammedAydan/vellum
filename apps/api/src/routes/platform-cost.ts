@@ -7,13 +7,14 @@
  * Sources:
  *   - `platform_usage_minute` / `platform_usage_daily` (control plane) → our own
  *     O(1) counters, flushed by `PlatformUsageMeter`
- *   - `platform_price_book` (control plane) → versioned vendor rates in micro-USD
+ *   - `platform_price_book` (control plane) → versioned modeled market rates in
+ *     micro-USD, editable by the main admin and tied to no single vendor
  *   - `project_usage_daily` (control plane) → stored bytes, used only as a
- *     labelled estimate for Neon storage until vendor invoices are synced
+ *     labelled estimate for database storage
  *
  * Nothing here reads `documents.data`. A cost number is always returned with the
- * basis it came from, so the console can show "estimate" instead of implying a
- * measured invoice.
+ * basis it came from, so the console can show "modeled" instead of implying a
+ * measured vendor invoice.
  */
 
 import { Hono } from "hono";
@@ -21,6 +22,8 @@ import type { Role, SessionService } from "@vellum/authorization";
 import type { ControlPlaneRepository } from "@vellum/database-control";
 import {
   DEFAULT_PLATFORM_PRICE_BOOK,
+  FIXED_MONTHLY_QUANTITIES,
+  allocateFixedCost,
   priceUsage,
   quantitiesFromCounters,
   usdFromMicros,
@@ -57,6 +60,16 @@ export interface PlatformCostLineView {
   basis: CostBasis;
 }
 
+/** One project's cost for the range, with or without its fixed-cost share. */
+export interface ProjectCostView {
+  projectId: string;
+  counters: PlatformUsageCounters;
+  meteredMicros: number;
+  allocatedFixedMicros: number;
+  costMicros: number;
+  costUsd: string;
+}
+
 export interface PlatformCostSummary {
   from: string;
   to: string;
@@ -68,7 +81,7 @@ export interface PlatformCostSummary {
   totalUsd: string;
   unpricedSkus: string[];
   accuracy: {
-    level: "estimate" | "reconciled";
+    level: "modeled";
     reasons: string[];
   };
 }
@@ -338,14 +351,16 @@ export function createPlatformCostRoutes(
       ...counters,
       ...(storageBytes === null ? {} : { storageBytes }),
     });
-    const priced = priceUsage(quantities, priceBook.entries);
+    // The fixed floor is a platform line, not something a project consumed.
+    const priced = priceUsage({ ...quantities, ...FIXED_MONTHLY_QUANTITIES }, priceBook.entries);
     const lines: PlatformCostLineView[] = priced.lines.map((line) => ({
       ...line,
       basis: basis[line.sku] ?? "meter",
     }));
     const reasons = [
-      "Metered requests, CPU time and response bytes come from this platform's own counters.",
-      "Neon compute (CU-hours), Neon network transfer and the vendor invoices are not synced yet, so the total is an estimate until the reconciliation job runs.",
+      "Requests, CPU time and response bytes are metered by this platform's own counters.",
+      "Rates are a modeled market rate card for the resource classes used, not a vendor invoice; the main admin edits them in the console.",
+      "Database compute, database network and stored bytes are derived, so those lines are estimates.",
     ];
     if (priced.unpricedSkus.length > 0) {
       reasons.push(`No price book entry for: ${priced.unpricedSkus.join(", ")}.`);
@@ -360,7 +375,7 @@ export function createPlatformCostRoutes(
       totalMicros: priced.totalMicros,
       totalUsd: usdFromMicros(priced.totalMicros),
       unpricedSkus: priced.unpricedSkus,
-      accuracy: { level: "estimate", reasons },
+      accuracy: { level: "modeled", reasons },
     };
     return c.json(summary);
   });
@@ -380,21 +395,49 @@ export function createPlatformCostRoutes(
       Number.isFinite(limit) ? limit : 20
     );
     const priceBook = await readPriceBook(controlStore, range.to);
-    const projects = rows.map((row) => {
+    const projects: ProjectCostView[] = rows.map((row) => {
       const { quantities } = quantitiesFromCounters(row.counters);
       const priced = priceUsage(quantities, priceBook.entries);
       return {
         projectId: row.projectId,
         counters: row.counters,
+        meteredMicros: priced.totalMicros,
+        allocatedFixedMicros: 0,
         costMicros: priced.totalMicros,
         costUsd: usdFromMicros(priced.totalMicros),
       };
     });
-    projects.sort((a, b) => b.costMicros - a.costMicros);
+    projects.sort((a, b) => b.meteredMicros - a.meteredMicros);
+
+    // The fixed monthly floor is a platform line. The console can either show it
+    // once at the top or spread it over projects by usage share; this flag is
+    // that toggle, and it never changes the platform total.
+    const fixedPriced = priceUsage({ ...FIXED_MONTHLY_QUANTITIES }, priceBook.entries);
+    const allocateFixed = ["1", "true", "usage", "share"].includes(
+      (url.searchParams.get("allocateFixed") ?? "").toLowerCase()
+    );
+    const shares =
+      allocateFixed && projects.length > 0
+        ? allocateFixedCost(
+            fixedPriced.totalMicros,
+            projects.map((project) => project.meteredMicros)
+          )
+        : [];
+    projects.forEach((project, index) => {
+      const share = shares[index] ?? 0;
+      project.allocatedFixedMicros = share;
+      project.costMicros = project.meteredMicros + share;
+      project.costUsd = usdFromMicros(project.costMicros);
+    });
+    if (shares.length > 0) projects.sort((a, b) => b.costMicros - a.costMicros);
+
     return c.json({
       from: range.from,
       to: range.to,
       source: getQueryPool(controlStore) === null ? "memory" : "postgres",
+      fixedMicros: fixedPriced.totalMicros,
+      fixedUsd: usdFromMicros(fixedPriced.totalMicros),
+      allocateFixed: shares.length > 0,
       projects,
     });
   });
