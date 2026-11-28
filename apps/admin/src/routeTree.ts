@@ -14,6 +14,7 @@ import { Route as featuresRoute } from "./routes/_app/features.js";
 import { Route as authControlRoute } from "./routes/_app/auth.js";
 import { Route as securityRoute } from "./routes/_app/security.js";
 import { Route as billingRoute } from "./routes/_app/billing.js";
+import { Route as costRoute } from "./routes/_app/cost.js";
 
 const authWithChildren = authRoute.addChildren([
   loginRoute,
@@ -29,6 +30,7 @@ const appWithChildren = appRoute.addChildren([
   featuresRoute,
   securityRoute,
   billingRoute,
+  costRoute,
   authControlRoute,
   teamRoute,
 ]);

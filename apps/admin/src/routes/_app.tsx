@@ -40,6 +40,7 @@ import {
   ShieldAlert,
   Wallet,
   Users,
+  Coins,
 } from "lucide-react";
 
 export const Route = createRoute({
@@ -62,6 +63,7 @@ type AdminRoute =
   | "/features"
   | "/security"
   | "/billing"
+  | "/cost"
   | "/auth"
   | "/team";
 
@@ -85,6 +87,7 @@ const NAV_ITEMS: Array<{
   { id: "features", labelKey: "admin.nav.featureFlags", to: "/features", icon: SlidersHorizontal },
   { id: "security", labelKey: "admin.security.navLabel", to: "/security", icon: ShieldAlert },
   { id: "billing", labelKey: "admin.billing.navLabel", to: "/billing", icon: Wallet },
+  { id: "cost", labelKey: "admin.cost.navLabel", to: "/cost", icon: Coins },
   { id: "auth", labelKey: "adminAuth.navLabel", to: "/auth", icon: ShieldCheck },
   { id: "team", labelKey: "admin.team.navLabel", to: "/team", icon: Users },
 ];
