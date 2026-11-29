@@ -39,48 +39,18 @@ describe("platform settings routes", () => {
     expect(body.autoIndex.recentActions).toEqual([]);
   });
 
-  it("refuses an unknown mode and out-of-range budgets", async () => {
+  it("has no write path of its own: the auto-index engine owns its keys", async () => {
     const auth = { authorization: `Bearer ${await token("owner")}`, "content-type": "application/json" };
-    const badMode = await platform.app.request("/v1/admin/platform-settings/auto-indexing", {
+    const put = await platform.app.request("/v1/admin/platform-settings/auto-indexing", {
       method: "PUT",
       headers: auth,
-      body: JSON.stringify({ mode: "turbo" }),
-    });
-    expect(badMode.status).toBe(400);
-    expect((await badMode.json()).error.code).toBe("INVALID_ARGUMENT");
-
-    const badBudget = await platform.app.request("/v1/admin/platform-settings/auto-indexing", {
-      method: "PUT",
-      headers: auth,
-      body: JSON.stringify({ budgetPct: 140 }),
-    });
-    expect(badBudget.status).toBe(400);
-  });
-
-  it("refuses a write without the PostgreSQL control store, and for read-only operators", async () => {
-    const readonly = await platform.app.request("/v1/admin/platform-settings/auto-indexing", {
-      method: "PUT",
-      headers: { authorization: `Bearer ${await token("support_readonly")}`, "content-type": "application/json" },
       body: JSON.stringify({ mode: "live" }),
     });
-    expect(readonly.status).toBe(403);
-
-    const owner = await platform.app.request("/v1/admin/platform-settings/auto-indexing", {
-      method: "PUT",
-      headers: { authorization: `Bearer ${await token("owner")}`, "content-type": "application/json" },
-      body: JSON.stringify({ mode: "live" }),
-    });
-    expect(owner.status).toBe(501);
-    expect((await owner.json()).error.code).toBe("FAILED_PRECONDITION");
-  });
-
-  it("validates the project opt-out payload before touching the store", async () => {
-    const auth = { authorization: `Bearer ${await token("owner")}`, "content-type": "application/json" };
-    const badId = await platform.app.request("/v1/admin/platform-settings/auto-indexing/projects/not-a-uuid", {
-      method: "PATCH",
-      headers: auth,
-      body: JSON.stringify({ enabled: false }),
-    });
-    expect(badId.status).toBe(400);
+    expect(put.status).toBe(404);
+    const patch = await platform.app.request(
+      "/v1/admin/platform-settings/auto-indexing/projects/8f3c2a51-7b40-4d2e-9f61-2a0c5d7e8b11",
+      { method: "PATCH", headers: auth, body: JSON.stringify({ enabled: false }) }
+    );
+    expect(patch.status).toBe(404);
   });
 });
