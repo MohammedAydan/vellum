@@ -43,6 +43,8 @@ import {
   Coins,
   LayoutDashboard,
   Gauge,
+  Calculator,
+  DatabaseZap,
 } from "lucide-react";
 
 export const Route = createRoute({
@@ -68,6 +70,8 @@ type AdminRoute =
   | "/cost"
   | "/command-center"
   | "/metering"
+  | "/plan-simulator"
+  | "/index-health"
   | "/auth"
   | "/team";
 
@@ -94,6 +98,8 @@ const NAV_ITEMS: Array<{
   { id: "command-center", labelKey: "admin.commandCenter.navLabel", to: "/command-center", icon: LayoutDashboard },
   { id: "cost", labelKey: "admin.cost.navLabel", to: "/cost", icon: Coins },
   { id: "metering", labelKey: "admin.metering.navLabel", to: "/metering", icon: Gauge },
+  { id: "plan-simulator", labelKey: "admin.simulator.navLabel", to: "/plan-simulator", icon: Calculator },
+  { id: "index-health", labelKey: "admin.indexHealth.navLabel", to: "/index-health", icon: DatabaseZap },
   { id: "auth", labelKey: "adminAuth.navLabel", to: "/auth", icon: ShieldCheck },
   { id: "team", labelKey: "admin.team.navLabel", to: "/team", icon: Users },
 ];
