@@ -22,6 +22,7 @@ Lockstep release. Beta. The JS and Flutter SDKs have no API change in this versi
 - First Master Owner setup no longer demands a manual token. With no `ADMIN_SETUP_TOKEN`, the first account created claims the owner role and setup closes for good. Set `ADMIN_OWNER_EMAIL` to restrict who may claim it, or `ADMIN_SETUP_TOKEN` to require a secret (a configured token still wins). `/v1/admin/setup-status` now reports `setupMode` (`token`, `email` or `open`).
 - Two simultaneous first sign-ups can no longer both become owner.
 - Realtime: the first writes made right after a client subscribed could be missed when that project had been idle on the server instance (the idle restart moved the starting position forward again). The session start now owns its starting position.
+- Creating a project right after sign-up could fail with "Organization not found" when another server instance had served the sign-up. The instance now re-reads the control database once before answering not found.
 - A POST with no JSON content type and no body now returns `400 INVALID_ARGUMENT` instead of `500`.
 
 ## 0.0.10 (beta)
