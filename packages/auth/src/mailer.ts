@@ -44,8 +44,21 @@ export interface SendTokenEmailInput {
   settings: PlatformAuthGlobalSettings;
 }
 
+export interface SendInvitationEmailInput {
+  to: string;
+  link: string;
+  role: string;
+  expiresAt: string;
+  settings: PlatformAuthGlobalSettings;
+}
+
 export interface Mailer {
   sendTokenEmail(input: SendTokenEmailInput): Promise<MailerSendResult>;
+  /**
+   * Operator invitation. Uses only the platform SMTP. Returns `{ delivered: false }` when none
+   * is configured, and the caller then shares the link by hand. It never throws for "no SMTP".
+   */
+  sendInvitationEmail(input: SendInvitationEmailInput): Promise<{ delivered: boolean }>;
 }
 
 interface SmtpConfig {
@@ -149,6 +162,41 @@ function subjectFor(tokenType: string): string {
 
 export function createMailer(): Mailer {
   return {
+    async sendInvitationEmail(input) {
+      if (HEADER_INJECTION_REGEX.test(input.to)) {
+        throw new VellumError("INVALID_ARGUMENT", "Invalid recipient email address");
+      }
+      const smtp = parsePlatformSmtp(input.settings);
+      if (!smtp) return { delivered: false };
+      const from = input.settings.platformSmtpFromEmail;
+      if (typeof from === "string" && HEADER_INJECTION_REGEX.test(from)) {
+        throw new VellumError("INVALID_ARGUMENT", "Invalid sender email address");
+      }
+      await assertPublicSmtpHost(smtp.host);
+      const transport = nodemailer.createTransport({
+        host: smtp.host,
+        port: smtp.port,
+        secure: smtp.port === 465,
+        connectionTimeout: 10_000,
+        greetingTimeout: 10_000,
+        socketTimeout: 15_000,
+        ...(smtp.user ? { auth: { user: smtp.user, pass: smtp.pass ?? "" } } : {}),
+      });
+      try {
+        await transport.sendMail({
+          from,
+          to: input.to,
+          subject: "You were invited to the Vellum admin console",
+          text: `You were invited as ${input.role}.\nOpen this link to set your name and password:\n${input.link}\nIt expires at ${input.expiresAt} and works once.`,
+          html: `<p>You were invited as <strong>${escapeHtml(input.role)}</strong>.</p><p><a href="${escapeHtml(input.link)}">Accept the invitation</a></p><p>It expires at ${escapeHtml(input.expiresAt)} and works once.</p>`,
+        });
+        return { delivered: true };
+      } catch {
+        return { delivered: false };
+      } finally {
+        transport.close();
+      }
+    },
     async sendTokenEmail(input: SendTokenEmailInput): Promise<MailerSendResult> {
       if (typeof input.to !== "string" || input.to.length === 0 || HEADER_INJECTION_REGEX.test(input.to)) {
         throw new VellumError("INVALID_ARGUMENT", "Invalid recipient email address");

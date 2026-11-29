@@ -349,6 +349,8 @@ export function createVellumApp(platform: VellumPlatformContext): Hono {
   app.use("/v1/auth/sign-in/email", authRateLimit({ ...LOGIN_LIMIT, scope: "sign-in-email" }, platform.controlStore.throttle));
   app.use("/v1/auth/sign-up/email", authRateLimit({ ...LOGIN_LIMIT, scope: "sign-up-email" }, platform.controlStore.throttle));
   app.use("/v1/admin/login", authRateLimit({ ...LOGIN_LIMIT, scope: "admin-login" }, platform.controlStore.throttle));
+  app.use("/v1/admin/invitations/lookup", authRateLimit({ ...LOGIN_LIMIT, scope: "admin-invite-lookup" }, platform.controlStore.throttle));
+  app.use("/v1/admin/invitations/accept", authRateLimit({ ...LOGIN_LIMIT, scope: "admin-invite-accept" }, platform.controlStore.throttle));
   // Per-account failure ceiling that does NOT depend on the client IP. The
   // per-(ip,email) limits above are bypassed by anyone who can vary the apparent
   // source address (rotating proxies, a botnet, or a spoofable forwarding
@@ -1403,6 +1405,8 @@ export function createVellumApp(platform: VellumPlatformContext): Hono {
       "/v1/admin/login",
       "/v1/admin/setup-status",
       "/v1/admin/setup-owner",
+      "/v1/admin/invitations/lookup",
+      "/v1/admin/invitations/accept",
       "/v1/admin/auth/session/refresh",
     ])
   );

@@ -31,6 +31,7 @@ import {
   setRefreshCookie,
   verifyPassword,
 } from "./auth-endpoints.js";
+import { registerAdminTeamRoutes } from "./admin-team.js";
 import { getUserOrgIds, requireSession } from "../middleware/session.js";
 import { extractClientIp } from "../middleware/security.js";
 import {
@@ -217,7 +218,21 @@ export function createAdminRoutes(
     });
   });
 
+  let ownerClaimInFlight = false;
   routes.post("/admin/setup-owner", async (c) => {
+    // One claim at a time in this process, so two simultaneous first sign-ups cannot both win.
+    if (ownerClaimInFlight) {
+      throw new VellumError("ALREADY_EXISTS", "Platform Master Owner account is already initialized");
+    }
+    ownerClaimInFlight = true;
+    try {
+      return await claimOwner(c);
+    } finally {
+      ownerClaimInFlight = false;
+    }
+  });
+
+  async function claimOwner(c: Context) {
     await syncFromDb();
     const allUsers = Array.from(controlStore.users.values());
     const existingOwners = allUsers.filter((u) => u.platformRole === "owner");
@@ -308,6 +323,24 @@ export function createAdminRoutes(
       },
       201
     );
+  }
+
+  registerAdminTeamRoutes(routes, {
+    controlStore,
+    requireOperator,
+    requireOperatorWrite,
+    syncFromDb,
+    safeJson,
+    actor: getActorMetadata,
+    setPassword: async (userId, password) => {
+      const hash = await hashPassword(password);
+      operatorPasswords.set(userId, hash);
+      const pool = getQueryPool(controlStore);
+      if (pool) await pool.query("UPDATE users SET password_hash = $1 WHERE id = $2", [hash, userId]);
+    },
+    issueSession: (c, user, orgIds) => issueAdminSession(c, user, orgIds),
+    hasOperatorWithEmail: (email) =>
+      Array.from(controlStore.users.values()).some((u) => u.email.toLowerCase() === email),
   });
 
   // 2. Operator Authentication
