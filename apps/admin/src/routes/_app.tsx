@@ -39,6 +39,7 @@ import {
   ShieldCheck,
   ShieldAlert,
   Wallet,
+  Users,
 } from "lucide-react";
 
 export const Route = createRoute({
@@ -61,7 +62,8 @@ type AdminRoute =
   | "/features"
   | "/security"
   | "/billing"
-  | "/auth";
+  | "/auth"
+  | "/team";
 
 interface NavEntry {
   id: string;
@@ -84,6 +86,7 @@ const NAV_ITEMS: Array<{
   { id: "security", labelKey: "admin.security.navLabel", to: "/security", icon: ShieldAlert },
   { id: "billing", labelKey: "admin.billing.navLabel", to: "/billing", icon: Wallet },
   { id: "auth", labelKey: "adminAuth.navLabel", to: "/auth", icon: ShieldCheck },
+  { id: "team", labelKey: "admin.team.navLabel", to: "/team", icon: Users },
 ];
 
 function AdminLayout() {
