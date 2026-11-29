@@ -306,8 +306,8 @@ function ClusterOverviewPage() {
         <TabsContent value="overview" className="space-y-4">
           <Card><CardHeader><CardTitle>{t("admin.cluster.clusterName")}</CardTitle>
           <CardDescription>{t("admin.truth.liveSource")}</CardDescription></CardHeader><CardContent className="text-xs space-y-2">
-          <p>{t("admin.cluster.controlPlaneDb", {active:telemetry?.controlDb.activeConnections??unknown,max:telemetry?.controlDb.maxConnections??unknown})}: {overview?.planes.controlDb === "connected" ? t("admin.cluster.connected") : unknown}</p>
-          <p>{t("admin.cluster.dataPlaneDb", {active:telemetry?.dataDb.activeConnections??unknown,max:telemetry?.dataDb.maxConnections??unknown})}: {overview?.planes.dataDb === "connected" ? t("admin.cluster.connected") : unknown}</p>
+          <p>{t("admin.cluster.controlPlaneDb", {active:telemetry?.controlDb?.activeConnections??unknown,max:telemetry?.controlDb?.maxConnections??unknown})}: {overview?.planes.controlDb === "connected" ? t("admin.cluster.connected") : unknown}</p>
+          <p>{t("admin.cluster.dataPlaneDb", {active:telemetry?.dataDb?.activeConnections??unknown,max:telemetry?.dataDb?.maxConnections??unknown})}: {overview?.planes.dataDb === "connected" ? t("admin.cluster.connected") : unknown}</p>
           <p>{t("admin.cluster.realtimeListenNotify")}: {telemetry?.runtime?.realtimeConnected === true ? t("admin.cluster.connected") : unknown}</p>
           </CardContent></Card>
 
