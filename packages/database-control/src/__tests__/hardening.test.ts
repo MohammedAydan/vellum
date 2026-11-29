@@ -233,8 +233,9 @@ describe("@vellum/database-control / security, reliability & performance hardeni
     it("serializes close() flush, handles circular sampleQuery, and validates status", async () => {
       let flushedBatches = 0;
       const fakePool = {
-        async query() {
-          flushedBatches += 1;
+        async query(text: string) {
+          // The best-effort hourly bucket write is a separate statement; count recommendation upserts only.
+          if (/project_index_recommendations/.test(text)) flushedBatches += 1;
           return { rows: [] };
         },
       };

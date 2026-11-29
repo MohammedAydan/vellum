@@ -23,6 +23,8 @@ import { createVellumApp, type VellumPlatformContext } from "./app.js";
 import { createPlatformIndexRecommendationRecorder } from "./routes/v2.js";
 import { createFortressServices } from "./middleware/fortress.js";
 import { hasQueryPool, persistPlatformUsage, rollupPlatformUsage } from "./platform-usage-flush.js";
+import { runAutoIndexTick } from "./auto-index/engine.js";
+import { getQueryPool } from "./routes/usage.js";
 
 export interface CreatePlatformOptions {
   controlStore?: ControlPlaneRepository;
@@ -200,6 +202,8 @@ export function createVellumPlatform({
     ttlPurged: number;
     platformUsageRolledDays: number;
     platformUsagePrunedMinutes: number;
+    autoIndexMode: string;
+    autoIndexWouldCreate: number;
   }> {
     const indexResult = await activeDataStore.runIndexBuilderWorker();
     const outboxResult = await activeDataStore.runOutboxCompactionWorker();
@@ -210,7 +214,22 @@ export function createVellumPlatform({
     // Platform cost: fold finished minutes into the daily rollup and prune raw
     // rows past the retention window. Bounded and idempotent per tick.
     const platformUsageRollup = await rollupPlatformUsage(activeControlStore);
+    // Auto-indexing (0.0.11): observe-only here; never throws into the maintenance tick.
+    let autoIndexMode = "unavailable";
+    let autoIndexWouldCreate = 0;
+    const controlPool = getQueryPool(activeControlStore);
+    if (controlPool) {
+      try {
+        const tick = await runAutoIndexTick({ pool: controlPool, dataStore: activeDataStore });
+        autoIndexMode = tick.mode;
+        autoIndexWouldCreate = tick.wouldCreate;
+      } catch (err) {
+        logger.warn("Auto-index tick failed", { reason: err instanceof Error ? err.message : String(err) });
+      }
+    }
     return {
+      autoIndexMode,
+      autoIndexWouldCreate,
       indexesBuilt: indexResult.builtCount,
       outboxEventsPurged: outboxResult.purgedCount,
       tombstonesPurged: tombstoneResult.purgedCount,
