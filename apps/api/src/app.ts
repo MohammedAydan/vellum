@@ -219,6 +219,19 @@ export function createVellumApp(platform: VellumPlatformContext): Hono {
   // Validate transport JSON once, before any route-specific parser/catch.
   // Only parse errors are client errors; unrelated SyntaxErrors stay 500.
   app.use("*", async (c, next) => {
+    // A request without a JSON content type (or with an empty body) skips the pre-check below and
+    // would reach a handler's `c.req.json()`, whose SyntaxError is a client mistake, not a server fault.
+    const readJson = c.req.json.bind(c.req);
+    c.req.json = (async () => {
+      try {
+        return await readJson();
+      } catch (error) {
+        if (error instanceof SyntaxError) {
+          throw new VellumError("INVALID_ARGUMENT", "Malformed JSON request body: invalid JSON syntax");
+        }
+        throw error;
+      }
+    }) as typeof c.req.json;
     const contentType = c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase();
     if (!["GET", "HEAD"].includes(c.req.method) && (contentType === "application/json" || contentType?.endsWith("+json"))) {
       const raw = await c.req.text();

@@ -123,6 +123,12 @@ export const ConfigSchema = z.object({
     .string()
     .min(16, "ADMIN_SETUP_TOKEN must be at least 16 characters")
     .optional(),
+  /**
+   * Optional lock for first-owner setup when no ADMIN_SETUP_TOKEN is set: only this email may claim
+   * the Master Owner role. Lets a deployer bootstrap without a manual token and without leaving the
+   * setup open to any visitor.
+   */
+  ADMIN_OWNER_EMAIL: z.string().email().optional(),
   SESSION_COOKIE_SECRET: z.string().optional(),
   /** AES-256-GCM master key for end-user auth secrets at rest (HKDF-derived). */
   MASTER_ENCRYPTION_KEY: z

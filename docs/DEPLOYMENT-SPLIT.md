@@ -109,7 +109,8 @@ the standard `app.fetch(req, res)` Node adaptor or a `c.req.json()` read.
 | `API_KEY_PEPPER` | API key hashing pepper |
 | `CURSOR_HMAC_SECRET` | HMAC-SHA256 pagination cursor signing |
 | `MASTER_ENCRYPTION_KEY` | AES-256-GCM master key for end-user auth secrets |
-| `ADMIN_SETUP_TOKEN` | One-time bootstrap secret required by `/v1/admin/setup-owner` in production — generate 32+ random chars, remove after the Master Owner is created |
+| `ADMIN_SETUP_TOKEN` | Optional one-time bootstrap secret for `/v1/admin/setup-owner`. When set it is required; remove it after the Master Owner is created. When unset, the first account claims the Master Owner role (optionally restricted to `ADMIN_OWNER_EMAIL`) |
+| `ADMIN_OWNER_EMAIL` | Optional. With no setup token, only this email may claim the first Master Owner |
 
 `CONTROL_DATABASE_DRIVER` and `DATA_DATABASE_DRIVER` select the storage adapter;
 set both to `pg` when using Neon pooled `postgresql://…` URLs (the deployed
