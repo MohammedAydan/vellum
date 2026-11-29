@@ -2,10 +2,26 @@
 
 ## Unreleased
 
-### Fixes (server and console only, no SDK release needed)
+## 0.0.11 (beta)
 
-- First Master Owner setup no longer demands a manual token. With no `ADMIN_SETUP_TOKEN`, the first account created claims the owner role and setup closes for good. Set `ADMIN_OWNER_EMAIL` to restrict who may claim it, or `ADMIN_SETUP_TOKEN` to require a secret (a configured token still wins). `/v1/admin/setup-status` now reports `setupMode` (`token`, `email` or `open`). Public deployments should claim the owner right after deploy or set one of the two variables.
-- A POST with no JSON content type and no body now returns `400 INVALID_ARGUMENT` instead of `500` (seen on `confirmPasswordReset` and `confirmEmailVerification` with a missing token).
+Lockstep release. Beta. The JS and Flutter SDKs have no API change in this version (the package version moves with the platform). Upgrade the API first.
+
+### Upgrade notes
+
+- New control migrations `0020` to `0024` (automatic indexes, platform cost accounting, operator invitations). They apply automatically on deploy.
+- Operator accounts are now invite-only (see below). A deployment that has no owner yet still lets the first account claim it, so claim it right after deploy or set `ADMIN_OWNER_EMAIL` or `ADMIN_SETUP_TOKEN`.
+
+### Added
+
+- Automatic indexes (Beta): an engine that observes query patterns and recommends or builds indexes, with off, observe and live modes, per-project opt-out and pins, usage tracking, retirement of unused indexes, and an admin switch with KPIs. See the automatic indexes page in the docs.
+- Admin console: six new operator screens, including the automatic index engine screen.
+- Invite-only operator accounts. The first account to sign up claims the owner and setup then closes for good. After that nobody can create an account on their own. The owner invites people by email with a role (admin or read-only support); an admin can invite read-only support. An invitation is a random token tied to one email and one role, works once, and expires after 72 hours. The invitee picks a name and password. The owner can revoke, issue a new link, change roles and suspend. Invitations are emailed only when a platform SMTP is configured; otherwise the console shows a link to copy and send.
+
+### Fixes
+
+- First Master Owner setup no longer demands a manual token. With no `ADMIN_SETUP_TOKEN`, the first account created claims the owner role and setup closes for good. Set `ADMIN_OWNER_EMAIL` to restrict who may claim it, or `ADMIN_SETUP_TOKEN` to require a secret (a configured token still wins). `/v1/admin/setup-status` now reports `setupMode` (`token`, `email` or `open`).
+- Two simultaneous first sign-ups can no longer both become owner.
+- A POST with no JSON content type and no body now returns `400 INVALID_ARGUMENT` instead of `500`.
 
 ## 0.0.10 (beta)
 

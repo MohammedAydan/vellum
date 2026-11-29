@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.11
+
+Lockstep release with the platform (beta). No API change in the Flutter SDK. Upgrade the API first.
+
 ## 0.0.10
 
 Lockstep release with the platform (beta). Upgrade the API, JS SDK and Flutter SDK together.

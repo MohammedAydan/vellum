@@ -185,4 +185,44 @@ describe("admin invitations", () => {
     const login = await call(p, "/v1/admin/login", "POST", { email: "adm@example.com", password: INVITEE_PW });
     expect(login.status).toBe(403);
   });
+
+  it("survives hostile input: injection-shaped ids, prototype keys, non-string fields, huge tokens", async () => {
+    const { p, ownerToken, invite, accept } = await fixture();
+    const inv = await invite("a@example.com", "admin");
+    const hostile = [
+      "' OR 1=1 --.x",
+      `${"a".repeat(5000)}.${"b".repeat(5000)}`,
+      "__proto__.constructor",
+      "00000000-0000-4000-8000-000000000000.' OR '1'='1",
+    ];
+    for (const t of hostile) expect((await accept(t)).status).toBe(403);
+    for (const t of [null, 42, {}, [], true]) {
+      expect((await call(p, "/v1/admin/invitations/lookup", "POST", { token: t })).status).toBe(403);
+    }
+    expect((await call(p, "/v1/admin/invitations", "POST", { email: ["a@b.co"], role: "admin" }, ownerToken)).status).toBe(400);
+    expect((await call(p, "/v1/admin/invitations", "POST", { email: "a@b.co", role: { toString: "admin" } }, ownerToken)).status).toBe(403);
+    expect((await call(p, "/v1/admin/invitations/..%2F..%2Fteam", "DELETE", undefined, ownerToken)).status).toBe(404);
+    const polluted = await p.fetch(
+      new Request("http://localhost/v1/admin/invitations/accept", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: `{"token":${JSON.stringify(inv.json["token"])},"name":"P","password":${JSON.stringify(INVITEE_PW)},"__proto__":{"platformRole":"owner"},"platformRole":"owner","isPlatformSuperAdmin":true}`,
+      })
+    );
+    // A body carrying __proto__ is refused outright, and it must not burn the invitation.
+    expect(polluted.status).toBe(400);
+    const clean = await accept(inv.json["token"], { platformRole: "owner", isPlatformSuperAdmin: true });
+    expect(clean.status).toBe(201);
+    expect(clean.json["user"].platformRole).toBe("admin");
+  });
+
+  it("rate limits repeated bad tokens", async () => {
+    const { p } = await fixture();
+    let limited = false;
+    for (let i = 0; i < 40 && !limited; i++) {
+      const r = await call(p, "/v1/admin/invitations/accept", "POST", { token: `x${i}.y`, name: "n", password: INVITEE_PW });
+      limited = r.status === 429;
+    }
+    expect(limited).toBe(true);
+  });
 });
