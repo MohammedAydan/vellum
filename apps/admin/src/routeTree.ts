@@ -2,6 +2,8 @@ import { Route as rootRoute } from "./routes/__root.js";
 import { Route as indexRoute } from "./routes/index.js";
 import { Route as authRoute } from "./routes/_auth.js";
 import { Route as loginRoute } from "./routes/_auth/login.js";
+import { Route as acceptInviteRoute } from "./routes/_auth/accept-invite.js";
+import { Route as teamRoute } from "./routes/_app/team.js";
 import { Route as appRoute } from "./routes/_app.js";
 import { Route as overviewRoute } from "./routes/_app/index.js";
 import { Route as tenantsRoute } from "./routes/_app/tenants.js";
@@ -15,6 +17,7 @@ import { Route as billingRoute } from "./routes/_app/billing.js";
 
 const authWithChildren = authRoute.addChildren([
   loginRoute,
+  acceptInviteRoute,
 ]);
 
 const appWithChildren = appRoute.addChildren([
@@ -27,6 +30,7 @@ const appWithChildren = appRoute.addChildren([
   securityRoute,
   billingRoute,
   authControlRoute,
+  teamRoute,
 ]);
 
 export const routeTree = rootRoute.addChildren([
