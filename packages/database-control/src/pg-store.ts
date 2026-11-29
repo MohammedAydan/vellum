@@ -1329,7 +1329,12 @@ export class PgControlPlaneStore implements ControlPlaneRepository {
     actorUserId = null,
   }: CreateProjectInput): Promise<ProjectResult> {
     if (!this.organizations.has(organizationId)) {
-      throw new VellumError("NOT_FOUND", `Organization '${organizationId}' not found`);
+      // The mirror is per instance: an organization created by a sign-up that another instance served is
+      // not here yet. Re-read the control database once before deciding it does not exist.
+      await this.refresh();
+      if (!this.organizations.has(organizationId)) {
+        throw new VellumError("NOT_FOUND", `Organization '${organizationId}' not found`);
+      }
     }
     const projectId = crypto.randomUUID();
 
