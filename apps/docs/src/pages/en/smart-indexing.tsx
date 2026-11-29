@@ -115,6 +115,48 @@ const db = createClient({
         />
       </Section>
 
+      <Section id="automatic-indexes" title="Automatic indexes (Beta)">
+        <P>
+          Besides recommending indexes, VELLUM can create them for you. This is a Beta feature and it
+          is conservative on purpose. It only acts on a query shape that keeps repeating and is
+          costly, it only builds the same composite indexes the advisor would recommend, and it
+          never touches an index you created yourself.
+        </P>
+        <Table
+          head={["Rule", "Value"]}
+          rows={[
+            ["Repeats", "At least 50 uncovered queries in 24 hours, seen in at least 3 different hours"],
+            ["Costly", "The collection has 5,000 or more documents, or the query is slow (about 300 ms or more), or it was blocked by the unindexed scan cap"],
+            ["Shape", "At most 4 fields, no system fields, no text search, never a wildcard-template collection"],
+            ["Size", "Collections of 1,000,000 or more documents are not indexed automatically; build those yourself"],
+            ["Budget", "Automatic indexes use at most 40% of your plan's composite index limit, at most 2 builds per day, one build at a time"],
+            ["Cooldown", "The same pattern is not re-indexed within 7 days"],
+          ]}
+        />
+        <P>
+          Automatic indexes are removed again when they are not used for 30 days, or when they turn
+          out not to help. A removal is announced first and happens 48 hours later, and it is
+          cancelled if the index starts being used again. You can pin an index to keep it forever.
+          Depending on how the deployment is configured, automatic indexing can be off, in observe
+          mode (it only records what it would do), or live.
+        </P>
+        <Table
+          head={["Method", "Path", "Purpose"]}
+          rows={[
+            [<code>GET</code>, <code>/v1/projects/:projectId/indexes/auto</code>, "Current mode, your opt-out setting, pinned indexes and the 50 most recent actions with the reason and numbers behind each"],
+            [<code>PUT</code>, <code>/v1/projects/:projectId/indexes/auto</code>, <>Body <code>{"{ \"enabled\": false }"}</code> opts this project out (or back in)</>],
+            [<code>POST</code>, <code>/v1/projects/:projectId/indexes/:indexId/pin</code>, "Keep this index; it is never retired automatically"],
+            [<code>DELETE</code>, <code>/v1/projects/:projectId/indexes/:indexId/pin</code>, "Remove the pin"],
+          ]}
+        />
+        <Callout tone="info" title="Honest limits">
+          Latency figures use the worst hourly average, not an exact p95. Index size is an estimate
+          (about 120 bytes per entry per field), not a measurement. Effectiveness is judged from real
+          query durations after the build, so a retirement for "not helping" needs at least 20 queries
+          to be judged.
+        </Callout>
+      </Section>
+
       <Section id="bounded-caches" title="Bounded caches &amp; Zero-Redis invalidation">
         <P>
           To keep p99 latency low without introducing Redis, VELLUM pairs bounded in-process LRU
