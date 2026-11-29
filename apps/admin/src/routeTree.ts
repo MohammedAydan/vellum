@@ -14,6 +14,12 @@ import { Route as featuresRoute } from "./routes/_app/features.js";
 import { Route as authControlRoute } from "./routes/_app/auth.js";
 import { Route as securityRoute } from "./routes/_app/security.js";
 import { Route as billingRoute } from "./routes/_app/billing.js";
+import { Route as costRoute } from "./routes/_app/cost.js";
+import { Route as commandCenterRoute } from "./routes/_app/command-center.js";
+import { Route as meteringRoute } from "./routes/_app/metering.js";
+import { Route as planSimulatorRoute } from "./routes/_app/plan-simulator.js";
+import { Route as indexHealthRoute } from "./routes/_app/index-health.js";
+import { Route as platformSettingsRoute } from "./routes/_app/platform-settings.js";
 
 const authWithChildren = authRoute.addChildren([
   loginRoute,
@@ -29,6 +35,12 @@ const appWithChildren = appRoute.addChildren([
   featuresRoute,
   securityRoute,
   billingRoute,
+  costRoute,
+  commandCenterRoute,
+  meteringRoute,
+  planSimulatorRoute,
+  indexHealthRoute,
+  platformSettingsRoute,
   authControlRoute,
   teamRoute,
 ]);
