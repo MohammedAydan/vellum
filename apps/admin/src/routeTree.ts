@@ -15,6 +15,8 @@ import { Route as authControlRoute } from "./routes/_app/auth.js";
 import { Route as securityRoute } from "./routes/_app/security.js";
 import { Route as billingRoute } from "./routes/_app/billing.js";
 import { Route as costRoute } from "./routes/_app/cost.js";
+import { Route as commandCenterRoute } from "./routes/_app/command-center.js";
+import { Route as meteringRoute } from "./routes/_app/metering.js";
 
 const authWithChildren = authRoute.addChildren([
   loginRoute,
@@ -31,6 +33,8 @@ const appWithChildren = appRoute.addChildren([
   securityRoute,
   billingRoute,
   costRoute,
+  commandCenterRoute,
+  meteringRoute,
   authControlRoute,
   teamRoute,
 ]);
