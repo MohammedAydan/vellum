@@ -25,7 +25,9 @@ import {
   type IndexAdvisorIndex,
   type IndexAdvisorQuery,
   canonicalizeCollectionPathToTemplate,
+  indexCollectionPathCovers,
 } from "@vellum/core";
+import { createAutoIndexUsageBuffer, findServingIndex } from "../auto-index/usage.js";
 import {
   authorizeOperation,
 } from "@vellum/authorization";
@@ -363,6 +365,10 @@ export function createIndexAdvisor(
     process.env["VELLUM_DASHBOARD_BASE_URL"] ??
     (process.env["NODE_ENV"] === "production" ? "" : "http://localhost:3000");
   const analyze = analyzeQueryIndexCoverage;
+  const usagePool = getIndexRecommendationPool(platform.controlStore);
+  const usageBuffer = usagePool
+    ? createAutoIndexUsageBuffer(usagePool, (message, context) => platform.logger.warn(message, context))
+    : null;
   return async (c, query, tenant, options) => {
     try {
       // Read from the data DB on every call: no process-local copy of project indexes.
@@ -382,6 +388,23 @@ export function createIndexAdvisor(
         orgId: tenant.orgId,
         dashboardBaseUrl,
       });
+
+      if (coverage.covered && usageBuffer) {
+        // Usage statistics for the auto-index engine: which index served this query.
+        const prefix = [...coverage.equalityFields, ...coverage.sortFields];
+        const serving = findServingIndex(
+          query.collectionPath,
+          prefix,
+          stored.map((index) => ({
+            id: index.id,
+            collectionPath: index.collectionPath,
+            status: index.status,
+            fields: index.fields.map((field) => ({ path: String(field.path) })),
+          })),
+          indexCollectionPathCovers
+        );
+        if (serving) usageBuffer.touch(tenant.projectId, serving.id, options.durationMs);
+      }
 
       const headers = buildIndexSuggestionHeaders(coverage);
       for (const [name, value] of Object.entries(headers)) c.header(name, value);
@@ -670,6 +693,84 @@ export function createV2Routes(platform: VellumPlatformContext, helpers: V2Route
     await helpers.recorder.markAppliedByFingerprint(projectId, recommendation.fingerprint);
     await helpers.recorder.setStatus(id, "applied");
     return c.json({ applied: true, id, fingerprint: recommendation.fingerprint });
+  });
+
+  // Auto-indexing: per-project switch, pins and the engine's recent actions.
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const autoIndexPool = getIndexRecommendationPool(platform.controlStore);
+  function requireAutoIndexPool(): IndexRecommendationQueryPool {
+    if (!autoIndexPool) {
+      throw new VellumError("FAILED_PRECONDITION", "Auto-indexing needs the PostgreSQL control plane");
+    }
+    return autoIndexPool;
+  }
+
+  // GET /v1/projects/:projectId/indexes/auto
+  routes.get(`${BASE}/indexes/auto`, async (c) => {
+    const projectId = c.req.param("projectId");
+    await authorizeIndexes(c, projectId);
+    const pool = requireAutoIndexPool();
+    const settings = await pool.query(`SELECT enabled FROM auto_index_project_settings WHERE project_id = $1::uuid`, [projectId]);
+    const mode = await pool.query(`SELECT value FROM platform_settings WHERE key = 'auto_indexing.mode'`);
+    const actions = await pool.query(
+      `SELECT id, fingerprint, collection_path AS "collectionPath", fields, action, mode, reason, evidence,
+              index_id AS "indexId", retire_at AS "retireAt", created_at AS "createdAt"
+         FROM auto_index_actions WHERE project_id = $1::uuid ORDER BY created_at DESC LIMIT 50`,
+      [projectId]
+    );
+    const pins = await pool.query(`SELECT index_id AS "indexId" FROM auto_index_pins WHERE project_id = $1::uuid`, [projectId]);
+    const first = settings.rows[0] as { enabled?: boolean } | undefined;
+    const rawMode = (mode.rows[0] as { value?: unknown } | undefined)?.value;
+    return c.json({
+      enabled: first?.enabled !== false,
+      platformMode: rawMode === "off" || rawMode === "live" ? rawMode : "observe",
+      pinnedIndexIds: (pins.rows as Array<{ indexId: string }>).map((r) => r.indexId),
+      actions: actions.rows,
+    });
+  });
+
+  // PUT /v1/projects/:projectId/indexes/auto  { enabled: boolean }
+  routes.put(`${BASE}/indexes/auto`, async (c) => {
+    const projectId = c.req.param("projectId");
+    await authorizeIndexes(c, projectId);
+    const body = (await c.req.json().catch(() => null)) as { enabled?: unknown } | null;
+    if (!body || typeof body.enabled !== "boolean") {
+      throw new VellumError("INVALID_ARGUMENT", "Body must be { \"enabled\": boolean }");
+    }
+    await requireAutoIndexPool().query(
+      `INSERT INTO auto_index_project_settings (project_id, enabled) VALUES ($1::uuid, $2)
+       ON CONFLICT (project_id) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = now()`,
+      [projectId, body.enabled]
+    );
+    return c.json({ enabled: body.enabled });
+  });
+
+  // POST|DELETE /v1/projects/:projectId/indexes/:indexId/pin
+  routes.post(`${BASE}/indexes/:indexId/pin`, async (c) => {
+    const projectId = c.req.param("projectId");
+    const indexId = c.req.param("indexId");
+    await authorizeIndexes(c, projectId);
+    if (!UUID_RE.test(indexId)) throw new VellumError("INVALID_ARGUMENT", "indexId must be a UUID");
+    const indexes = await platform.dataStore.listCompositeIndexes({ projectId });
+    if (!indexes.some((index) => index.id === indexId)) {
+      throw new VellumError("NOT_FOUND", `Index '${indexId}' not found`);
+    }
+    await requireAutoIndexPool().query(
+      `INSERT INTO auto_index_pins (project_id, index_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`,
+      [projectId, indexId]
+    );
+    return c.json({ pinned: true, indexId });
+  });
+  routes.delete(`${BASE}/indexes/:indexId/pin`, async (c) => {
+    const projectId = c.req.param("projectId");
+    const indexId = c.req.param("indexId");
+    await authorizeIndexes(c, projectId);
+    if (!UUID_RE.test(indexId)) throw new VellumError("INVALID_ARGUMENT", "indexId must be a UUID");
+    await requireAutoIndexPool().query(
+      `DELETE FROM auto_index_pins WHERE project_id = $1::uuid AND index_id = $2::uuid`,
+      [projectId, indexId]
+    );
+    return c.json({ pinned: false, indexId });
   });
 
   // POST /v1/projects/:projectId/indexes/recommendations/:id/dismiss
