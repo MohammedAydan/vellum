@@ -12,6 +12,8 @@ import {
   DEFAULT_AUTO_INDEX_THRESHOLDS,
   SYSTEM_LIMITS,
   decideAutoIndex,
+  decideAutoRetire,
+  normalizeIndexFieldSpec,
   type AutoIndexCandidate,
   type AutoIndexMode,
   type AutoIndexProjectState,
@@ -26,7 +28,15 @@ export interface AutoIndexQueryPool {
 export interface AutoIndexSettings {
   mode: AutoIndexMode;
   thresholds: AutoIndexThresholds;
+  /** Hard cap on estimated auto-index bytes per project. */
+  maxProjectBytes: number;
 }
+
+export const SETTING_MAX_PROJECT_BYTES = "auto_indexing.max_project_bytes";
+/** Rough bytes per index entry (sort key + document id + row overhead), used for the pre-build estimate. */
+export const ESTIMATED_BYTES_PER_ENTRY = 120;
+/** Live creation refuses collections at or above this size: auto builds stay small and quick. */
+export const AUTO_BUILD_MAX_DOCS = 1_000_000;
 
 export const SETTING_MODE = "auto_indexing.mode";
 export const SETTING_BUDGET_PCT = "auto_indexing.budget_pct";
@@ -41,7 +51,7 @@ function num(value: unknown, fallback: number, min: number, max: number): number
 export async function loadAutoIndexSettings(pool: AutoIndexQueryPool): Promise<AutoIndexSettings> {
   const { rows } = await pool.query(
     `SELECT key, value FROM platform_settings WHERE key = ANY($1::text[])`,
-    [[SETTING_MODE, SETTING_BUDGET_PCT, SETTING_STORAGE_PCT]]
+    [[SETTING_MODE, SETTING_BUDGET_PCT, SETTING_STORAGE_PCT, SETTING_MAX_PROJECT_BYTES]]
   );
   const map = new Map<string, unknown>();
   for (const row of rows as Array<{ key: string; value: unknown }>) map.set(row.key, row.value);
@@ -49,6 +59,7 @@ export async function loadAutoIndexSettings(pool: AutoIndexQueryPool): Promise<A
   const mode: AutoIndexMode = rawMode === "off" || rawMode === "live" || rawMode === "observe" ? rawMode : "observe";
   return {
     mode,
+    maxProjectBytes: num(map.get(SETTING_MAX_PROJECT_BYTES), 2 * 1024 ** 3, 0, 1024 ** 4),
     thresholds: {
       ...DEFAULT_AUTO_INDEX_THRESHOLDS,
       budgetPct: num(map.get(SETTING_BUDGET_PCT), DEFAULT_AUTO_INDEX_THRESHOLDS.budgetPct, 0, 100),
@@ -145,7 +156,8 @@ export function isCoveredByExisting(
 
 export interface AutoIndexTickDeps {
   pool: AutoIndexQueryPool;
-  dataStore: Pick<StorageAdapter, "listCompositeIndexes" | "withTransaction">;
+  dataStore: Pick<StorageAdapter, "listCompositeIndexes" | "withTransaction"> &
+    Partial<Pick<StorageAdapter, "createCompositeIndex" | "deleteCompositeIndex" | "runIndexBuilderWorker">>;
   nowMs?: number;
   maxCandidates?: number;
   /** Plan cap for a project. Defaults to the Free cap (the stricter one). */
@@ -159,6 +171,9 @@ export interface AutoIndexTickResult {
   wouldCreate: number;
   skipped: Record<string, number>;
   logged: number;
+  created: number;
+  retired: number;
+  dropped: number;
 }
 
 async function countDocs(
@@ -181,7 +196,7 @@ async function countDocs(
 export async function runAutoIndexTick(deps: AutoIndexTickDeps): Promise<AutoIndexTickResult> {
   const nowMs = deps.nowMs ?? Date.now();
   const settings = await loadAutoIndexSettings(deps.pool);
-  const result: AutoIndexTickResult = { mode: settings.mode, evaluated: 0, wouldCreate: 0, skipped: {}, logged: 0 };
+  const result: AutoIndexTickResult = { mode: settings.mode, evaluated: 0, wouldCreate: 0, skipped: {}, logged: 0, created: 0, retired: 0, dropped: 0 };
   if (settings.mode === "off") return result;
 
   const candidates = await loadCandidates(deps.pool, deps.maxCandidates ?? 50);
@@ -211,7 +226,18 @@ export async function runAutoIndexTick(deps: AutoIndexTickDeps): Promise<AutoInd
       [row.projectId, row.fingerprint]
     );
     const lastMs = (last.rows as Array<{ ms: string | null }>)[0]?.ms;
-    const docCount = await countDocs(deps.dataStore, row.projectId, row.collectionPath, DEFAULT_AUTO_INDEX_THRESHOLDS.minDocs);
+    const isTemplate = row.collectionPath.includes("{");
+    // Live mode needs the real size for the storage estimate; observe only needs "big enough".
+    const docCap = settings.mode === "live" ? AUTO_BUILD_MAX_DOCS : DEFAULT_AUTO_INDEX_THRESHOLDS.minDocs;
+    const docCount = await countDocs(deps.dataStore, row.projectId, row.collectionPath, docCap);
+    const autoBytes = await deps.pool.query(
+      `SELECT COALESCE(SUM((evidence->>'estimatedBytes')::bigint), 0)::bigint AS b
+         FROM auto_index_actions a
+        WHERE a.project_id = $1::uuid AND a.action = 'create' AND a.mode = 'live' AND a.index_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM auto_index_actions d
+                           WHERE d.project_id = a.project_id AND d.index_id = a.index_id AND d.action = 'drop')`,
+      [row.projectId]
+    );
     const planCap = deps.planCapFor ? await deps.planCapFor(row.projectId) : SYSTEM_LIMITS.MAX_COMPOSITE_INDEXES_FREE;
     const autoCount = await deps.pool.query(
       `SELECT count(*)::int AS n FROM auto_index_actions
@@ -247,20 +273,64 @@ export async function runAutoIndexTick(deps: AutoIndexTickDeps): Promise<AutoInd
       buildInProgress: existing.some((i) => i.status === "building"),
       // Size estimates arrive with the storage guard part; until then they are zero
       // and the guard is inert (observe mode never builds anything).
-      estimatedNewEntries: 0,
-      estimatedAutoIndexBytes: 0,
-      estimatedNewIndexBytes: 0,
+      estimatedNewEntries: docCount * fields.length,
+      estimatedAutoIndexBytes: Number((autoBytes.rows as Array<{ b: string }>)[0]?.b ?? 0),
+      estimatedNewIndexBytes: docCount * fields.length * ESTIMATED_BYTES_PER_ENTRY,
+      // The percentage-of-data guard needs a per-project data size the adapter does not expose yet;
+      // the absolute per-project cap below is the active storage guard.
       projectDataBytes: Number.MAX_SAFE_INTEGER,
-      hardStorageCapBytes: 0,
+      hardStorageCapBytes: settings.maxProjectBytes,
       loadGuardBusy: deps.loadGuardBusy?.() === true,
     };
 
-    const decision = decideAutoIndex(settings.mode, candidate, state, nowMs, settings.thresholds);
+    let decision = decideAutoIndex(settings.mode, candidate, state, nowMs, settings.thresholds);
+    if (decision.action === "create" && settings.mode === "live") {
+      if (isTemplate) decision = { action: "skip", mode: "live", reason: "size_unknown_template", evidence: decision.evidence };
+      else if (docCount >= AUTO_BUILD_MAX_DOCS) decision = { action: "skip", mode: "live", reason: "collection_too_large_for_auto", evidence: decision.evidence };
+      else if (result.created >= 1) decision = { action: "skip", mode: "live", reason: "one_build_per_tick", evidence: decision.evidence };
+      else if (!deps.dataStore.createCompositeIndex) decision = { action: "skip", mode: "live", reason: "adapter_cannot_create", evidence: decision.evidence };
+    }
     if (decision.action === "skip") {
       result.skipped[decision.reason] = (result.skipped[decision.reason] ?? 0) + 1;
       continue;
     }
     result.wouldCreate += 1;
+    if (decision.mode === "live" && deps.dataStore.createCompositeIndex) {
+      const evidence = {
+        ...decision.evidence,
+        estimatedBytes: docCount * fields.length * ESTIMATED_BYTES_PER_ENTRY,
+        beforeMeanMs: Math.round(row.worstHourlyMeanMs),
+      };
+      try {
+        const created = await deps.dataStore.createCompositeIndex(
+          { projectId: row.projectId },
+          row.collectionPath,
+          fields.map((f) => normalizeIndexFieldSpec(f))
+        );
+        await deps.pool.query(
+          `INSERT INTO auto_index_actions (project_id, fingerprint, collection_path, fields, action, mode, reason, evidence, index_id)
+           VALUES ($1::uuid, $2, $3, $4::jsonb, 'create', 'live', $5, $6::jsonb, $7::uuid)`,
+          [row.projectId, row.fingerprint, row.collectionPath, JSON.stringify(fields), decision.reason, JSON.stringify(evidence), created.id]
+        );
+        await deps.pool.query(
+          `UPDATE project_index_recommendations SET status = 'applied', last_seen_at = now()
+            WHERE project_id = $1::uuid AND fingerprint = $2`,
+          [row.projectId, row.fingerprint]
+        );
+        result.created += 1;
+        result.logged += 1;
+        // Time-boxed, resumable build slice off the request path; the next tick continues it.
+        await deps.dataStore.runIndexBuilderWorker?.({ projectId: row.projectId, indexId: created.id, deadlineMs: 8_000 });
+      } catch (err) {
+        result.skipped["create_failed"] = (result.skipped["create_failed"] ?? 0) + 1;
+        await deps.pool.query(
+          `INSERT INTO auto_index_actions (project_id, fingerprint, collection_path, fields, action, mode, reason, evidence)
+           VALUES ($1::uuid, $2, $3, $4::jsonb, 'skip', 'live', 'create_failed', $5::jsonb)`,
+          [row.projectId, row.fingerprint, row.collectionPath, JSON.stringify(fields), JSON.stringify({ error: err instanceof Error ? err.message.slice(0, 300) : "unknown" })]
+        );
+      }
+      continue;
+    }
     // One observe row per fingerprint per 24h, so the log stays readable.
     const inserted = await deps.pool.query(
       `INSERT INTO auto_index_actions (project_id, fingerprint, collection_path, fields, action, mode, reason, evidence)
@@ -282,5 +352,99 @@ export async function runAutoIndexTick(deps: AutoIndexTickDeps): Promise<AutoInd
     );
     result.logged += inserted.rows.length;
   }
+  if (settings.mode === "live") await runRetirePhase(deps, settings, nowMs, result);
+  await pruneStats(deps.pool);
   return result;
+}
+
+/** Retires auto-created indexes that are unused or ineffective: 48h grace (`retire` row), then drop. Pinned and user-made indexes are never touched. */
+export async function runRetirePhase(
+  deps: AutoIndexTickDeps,
+  settings: AutoIndexSettings,
+  nowMs: number,
+  result: AutoIndexTickResult
+): Promise<void> {
+  const { rows } = await deps.pool.query(
+    `SELECT a.project_id AS "projectId", a.index_id AS "indexId", a.fingerprint,
+            a.collection_path AS "collectionPath", a.fields,
+            (EXTRACT(EPOCH FROM a.created_at) * 1000)::bigint AS "createdMs",
+            (a.evidence->>'beforeMeanMs')::double precision AS "beforeMeanMs",
+            (SELECT (EXTRACT(EPOCH FROM r.retire_at) * 1000)::bigint FROM auto_index_actions r
+              WHERE r.project_id = a.project_id AND r.index_id = a.index_id AND r.action = 'retire'
+              ORDER BY r.created_at DESC LIMIT 1) AS "retireMs",
+            EXISTS (SELECT 1 FROM auto_index_pins p WHERE p.project_id = a.project_id AND p.index_id = a.index_id) AS pinned,
+            (SELECT (EXTRACT(EPOCH FROM max(u.hour)) * 1000)::bigint FROM auto_index_usage u
+              WHERE u.project_id = a.project_id AND u.index_id = a.index_id) AS "lastUsedMs",
+            (SELECT COALESCE(SUM(u.hits), 0)::bigint FROM auto_index_usage u
+              WHERE u.project_id = a.project_id AND u.index_id = a.index_id AND u.hour >= a.created_at) AS hits,
+            (SELECT COALESCE(SUM(u.total_duration_ms), 0)::bigint FROM auto_index_usage u
+              WHERE u.project_id = a.project_id AND u.index_id = a.index_id AND u.hour >= a.created_at) AS "totalMs"
+       FROM auto_index_actions a
+      WHERE a.action = 'create' AND a.mode = 'live' AND a.index_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM auto_index_actions d
+                         WHERE d.project_id = a.project_id AND d.index_id = a.index_id AND d.action = 'drop')
+      ORDER BY a.created_at ASC
+      LIMIT 100`
+  );
+  for (const raw of rows as Array<Record<string, unknown>>) {
+    const projectId = String(raw["projectId"]);
+    const indexId = String(raw["indexId"]);
+    const hits = Number(raw["hits"] ?? 0);
+    const before = Number(raw["beforeMeanMs"] ?? 0);
+    // Effectiveness needs enough samples; below 20 hits it is unknown and only the unused rule applies.
+    const afterMean = hits >= 20 ? Number(raw["totalMs"] ?? 0) / hits : null;
+    const improvementPct = afterMean !== null && before > 0 ? ((before - afterMean) / before) * 100 : null;
+    const verdict = decideAutoRetire(
+      {
+        autoCreated: true,
+        pinned: raw["pinned"] === true,
+        lastUsedAtMs: raw["lastUsedMs"] === null || raw["lastUsedMs"] === undefined ? null : Number(raw["lastUsedMs"]),
+        createdAtMs: Number(raw["createdMs"]),
+        improvementPct,
+        indexUsedInAfterPlan: hits >= 20 ? true : null,
+      },
+      nowMs,
+      settings.thresholds
+    );
+    const retireMs = raw["retireMs"] === null || raw["retireMs"] === undefined ? null : Number(raw["retireMs"]);
+    const base = [projectId, String(raw["fingerprint"]), String(raw["collectionPath"]), JSON.stringify(raw["fields"] ?? []), indexId];
+    const evidence = JSON.stringify({ hits, beforeMeanMs: before, afterMeanMs: afterMean, improvementPct });
+    if (verdict.retire && retireMs === null) {
+      await deps.pool.query(
+        `INSERT INTO auto_index_actions (project_id, fingerprint, collection_path, fields, index_id, action, mode, reason, evidence, retire_at)
+         VALUES ($1::uuid, $2, $3, $4::jsonb, $5::uuid, 'retire', 'live', $6, $7::jsonb, now() + interval '48 hours')`,
+        [...base, verdict.reason, evidence]
+      );
+      result.retired += 1;
+    } else if (verdict.retire && retireMs !== null && retireMs <= nowMs && deps.dataStore.deleteCompositeIndex) {
+      await deps.dataStore.deleteCompositeIndex({ projectId }, indexId);
+      await deps.pool.query(
+        `INSERT INTO auto_index_actions (project_id, fingerprint, collection_path, fields, index_id, action, mode, reason, evidence)
+         VALUES ($1::uuid, $2, $3, $4::jsonb, $5::uuid, 'drop', 'live', $6, $7::jsonb)`,
+        [...base, verdict.reason, evidence]
+      );
+      result.dropped += 1;
+    } else if (!verdict.retire && retireMs !== null) {
+      // Usage resumed or the owner pinned it during the grace window: cancel the retirement.
+      await deps.pool.query(
+        `DELETE FROM auto_index_actions WHERE project_id = $1::uuid AND index_id = $2::uuid AND action = 'retire'`,
+        [projectId, indexId]
+      );
+      await deps.pool.query(
+        `INSERT INTO auto_index_actions (project_id, fingerprint, collection_path, fields, index_id, action, mode, reason, evidence)
+         VALUES ($1::uuid, $2, $3, $4::jsonb, $5::uuid, 'skip', 'live', 'retire_cancelled', $6::jsonb)`,
+        [...base, evidence]
+      );
+    }
+  }
+}
+
+/** Keeps the engine's own statistics bounded: 14 days of hourly buckets, 45 days of usage. */
+async function pruneStats(pool: AutoIndexQueryPool): Promise<void> {
+  try {
+    await pool.query(`DELETE FROM auto_index_rec_hourly WHERE hour < now() - interval '14 days'`);
+    await pool.query(`DELETE FROM auto_index_usage WHERE hour < now() - interval '45 days'`);
+  } catch {
+    // statistics pruning must never fail the tick
+  }
 }
