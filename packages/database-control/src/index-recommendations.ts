@@ -311,8 +311,44 @@ export function createIndexRecommendationRecorder(
     WHERE project_index_recommendations.status <> 'applied'
   `;
 
+  const hourlySql = `
+    INSERT INTO auto_index_rec_hourly (
+      project_id, fingerprint, hour, hits, total_duration_ms, max_duration_ms
+    )
+    SELECT t.project_id::uuid, t.fingerprint, date_trunc('hour', now()),
+           t.hits, t.total_ms, t.max_ms
+      FROM unnest($1::uuid[], $2::text[], $3::int[], $4::bigint[], $5::bigint[])
+        AS t(project_id, fingerprint, hits, total_ms, max_ms)
+    ON CONFLICT (project_id, fingerprint, hour) DO UPDATE SET
+      hits = auto_index_rec_hourly.hits + EXCLUDED.hits,
+      total_duration_ms = auto_index_rec_hourly.total_duration_ms + EXCLUDED.total_duration_ms,
+      max_duration_ms = GREATEST(auto_index_rec_hourly.max_duration_ms, EXCLUDED.max_duration_ms)
+  `;
+
+  /** Best effort: the engine's hourly buckets must never fail or retry the main upsert. */
+  async function flushHourly(entries: PendingRecommendation[]): Promise<void> {
+    try {
+      await pool.query(hourlySql, [
+        entries.map((entry) => entry.projectId),
+        entries.map((entry) => entry.fingerprint),
+        entries.map((entry) => Math.min(entry.hitCount, 2_000_000_000)),
+        entries.map((entry) => Math.round(entry.totalDurationMs)),
+        entries.map((entry) => Math.round(entry.maxDurationMs)),
+      ]);
+    } catch (err: unknown) {
+      warn("Auto-index hourly bucket write failed", {
+        reason: redactConnectionString(err instanceof Error ? err.message : String(err)),
+      });
+    }
+  }
+
   async function flushEntries(entries: PendingRecommendation[]): Promise<void> {
     if (entries.length === 0) return;
+    await flushMain(entries);
+    await flushHourly(entries);
+  }
+
+  async function flushMain(entries: PendingRecommendation[]): Promise<void> {
     await pool.query(upsertSql, [
       entries.map((entry) => entry.id),
       entries.map((entry) => entry.projectId),
