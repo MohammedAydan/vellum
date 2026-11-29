@@ -73,6 +73,12 @@ function usd(micros: number): string {
   return (value / 1_000_000).toFixed(2);
 }
 
+/** Signed money, so a negative margin reads as -$21.60 rather than $0.00. */
+function signedUsd(micros: number): string {
+  const value = Number.isFinite(micros) ? Math.trunc(micros) : 0;
+  return `${value < 0 ? "-" : ""}$${(Math.abs(value) / 1_000_000).toFixed(2)}`;
+}
+
 function compact(value: number): string {
   return new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value);
 }
@@ -134,8 +140,8 @@ function PlanSimulatorPage() {
   const otherMicros = costMicros - fixedOnlyMicros - lines
     .filter((line) => line.sku === "http_requests" || line.sku === "compute_invocations")
     .reduce((sum, line) => sum + line.costMicros, 0);
-  const breakEvenRequests =
-    perRequestMicros > 0 ? Math.max(0, (priceMicros - fixedOnlyMicros - otherMicros) / perRequestMicros) : 0;
+  const breakEvenHeadroom = priceMicros - fixedOnlyMicros - otherMicros;
+  const breakEvenRequests = perRequestMicros > 0 && breakEvenHeadroom > 0 ? breakEvenHeadroom / perRequestMicros : 0;
 
   const columns: DataTableColumn<SimLine>[] = [
     {
@@ -241,7 +247,7 @@ function PlanSimulatorPage() {
             <KpiMetricCard label={t("admin.simulator.kpiCost")} value={`$${usd(costMicros)}`} icon={<Coins className="size-4" />} subtitle={t("admin.simulator.kpiCostSub")} mono />
             <KpiMetricCard
               label={t("admin.simulator.kpiMargin")}
-              value={`$${usd(marginMicros)}`}
+              value={signedUsd(marginMicros)}
               icon={<TrendingUp className="size-4" />}
               subtitle={marginMicros >= 0 ? t("admin.simulator.profitable") : t("admin.simulator.loss")}
               mono
@@ -261,7 +267,13 @@ function PlanSimulatorPage() {
               <CardDescription className="text-xs">{t("admin.simulator.breakEvenDesc")}</CardDescription>
             </CardHeader>
             <CardContent>
-              <p className="font-mono text-sm font-semibold">{compact(Math.floor(breakEvenRequests))} {t("admin.simulator.requestsUnit")}</p>
+              {breakEvenRequests > 0 ? (
+                <p className="font-mono text-sm font-semibold">
+                  {compact(Math.floor(breakEvenRequests))} {t("admin.simulator.requestsUnit")}
+                </p>
+              ) : (
+                <p className="font-mono text-sm font-semibold">{t("admin.simulator.breakEvenNone")}</p>
+              )}
               <p className="mt-1 text-[11px] text-muted-foreground">
                 {t("admin.simulator.breakEvenNote").replace("{marginal}", `$${(perRequestMicros / 1_000_000).toFixed(6)}`)}
               </p>

@@ -72,6 +72,11 @@ function compact(value: number): string {
   return new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value);
 }
 
+/** Bytes read better in GB once past a gigabyte. */
+function egressLabel(gb: number): string {
+  return gb >= 1 ? `${gb.toFixed(2)} GB` : `${(gb * 1000).toFixed(2)} MB`;
+}
+
 function requestsOf(counters: Counters): number {
   return counters.requestsRead + counters.requestsWrite + counters.requestsOther;
 }
@@ -167,7 +172,7 @@ function MeteringDrilldownPage() {
       header: t("admin.metering.thEgress"),
       mono: true,
       align: "end",
-      accessor: (row) => `${(row.egressGb * 1000).toFixed(2)} MB`,
+      accessor: (row) => egressLabel(row.egressGb),
     },
     {
       id: "realtime",

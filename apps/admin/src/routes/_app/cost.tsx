@@ -112,6 +112,13 @@ function usd(micros: number): string {
   return (value / 1_000_000).toFixed(2);
 }
 
+/** Rates need more precision than whole cents: $0.045 must not read as $0.04. */
+function usdRate(micros: number): string {
+  const value = Number.isFinite(micros) ? Math.max(0, Math.trunc(micros)) : 0;
+  const text = (value / 1_000_000).toFixed(4).replace(/0+$/, "").replace(/\.$/, ".00");
+  return text.includes(".") && text.split(".")[1]!.length === 1 ? `${text}0` : text;
+}
+
 /** Raw unit counts read better compacted; the exact value stays in the title. */
 function compact(value: number): string {
   return new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value);
@@ -196,7 +203,7 @@ function CostMarginPage() {
       align: "end",
       accessor: (line) => (
         <span className="text-muted-foreground">
-          ${usd(line.priceMicros)} / {compact(line.unitSize)} {line.unit}
+          ${usdRate(line.priceMicros)} / {compact(line.unitSize)} {line.unit}
         </span>
       ),
     },
@@ -277,7 +284,7 @@ function CostMarginPage() {
       header: t("admin.cost.thRate"),
       mono: true,
       align: "end",
-      accessor: (entry) => `$${usd(entry.priceMicros)}`,
+      accessor: (entry) => `$${usdRate(entry.priceMicros)}`,
     },
     {
       id: "included",

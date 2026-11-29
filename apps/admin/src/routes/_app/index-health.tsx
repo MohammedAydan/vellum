@@ -163,7 +163,7 @@ function IndexHealthPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="outline" className="font-mono text-[11px]">
-              {health?.source === "postgres" ? t("admin.metering.sourceDurable") : t("admin.indexHealth.sourceMemory")}
+              {health?.source === "postgres" ? t("admin.indexHealth.sourcePostgres") : t("admin.indexHealth.sourceMemory")}
             </Badge>
             <Button variant="outline" size="sm" onClick={() => void handleRefresh()} disabled={isRefreshing} className="h-8 gap-1.5 text-xs">
               <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
