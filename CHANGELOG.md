@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixes (server and console only, no SDK release needed)
+
+- First Master Owner setup no longer demands a manual token. With no `ADMIN_SETUP_TOKEN`, the first account created claims the owner role and setup closes for good. Set `ADMIN_OWNER_EMAIL` to restrict who may claim it, or `ADMIN_SETUP_TOKEN` to require a secret (a configured token still wins). `/v1/admin/setup-status` now reports `setupMode` (`token`, `email` or `open`). Public deployments should claim the owner right after deploy or set one of the two variables.
+- A POST with no JSON content type and no body now returns `400 INVALID_ARGUMENT` instead of `500` (seen on `confirmPasswordReset` and `confirmEmailVerification` with a missing token).
+
 ## 0.0.10 (beta)
 
 Hardening release from the 0.0.10 sprint prompt. Beta. Each row names the test that fails on 0.0.9 where one could be run; "untested" means no automated proof exists yet.

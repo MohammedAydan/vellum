@@ -119,15 +119,24 @@ export function createAdminRoutes(
   dataStore: StorageAdapter,
   sessionService: SessionService,
   superAdminSessionService: SessionService = sessionService,
-  options: { setupToken?: string; requireSetupToken?: boolean } = {}
+  options: { setupToken?: string; requireSetupToken?: boolean; ownerEmail?: string } = {}
 ) {
   const routes = new Hono();
   const config = getConfig();
   const setupToken = options.setupToken ?? config.ADMIN_SETUP_TOKEN;
-  // Production always requires the one-time secret: an anonymous visitor must
-  // never be able to claim the Master Owner role, even on a brand-new database.
-  const requireSetupToken =
-    options.requireSetupToken ?? (config.NODE_ENV === "production" || Boolean(setupToken));
+  // First-owner setup modes, strongest first:
+  //  - "token": ADMIN_SETUP_TOKEN is configured, so the one-time secret is required.
+  //  - "email": ADMIN_OWNER_EMAIL is configured, so no secret is needed but only that email may claim it.
+  //  - "open":  neither is configured. The first account created claims the Master Owner role and
+  //    setup then closes permanently. Nothing has to be copied by hand, but a public deployment
+  //    should claim the owner right after deploy or set one of the two variables above.
+  const ownerEmail = (options.ownerEmail ?? config.ADMIN_OWNER_EMAIL)?.trim().toLowerCase() || undefined;
+  const requireSetupToken = options.requireSetupToken ?? Boolean(setupToken);
+  const setupMode: "token" | "email" | "open" = requireSetupToken
+    ? "token"
+    : ownerEmail
+      ? "email"
+      : "open";
 
   // Platform operator endpoints are guarded by the Super Admin realm service.
   const requireOperator = requireSession(superAdminSessionService, OPERATOR_ROLES);
@@ -203,7 +212,8 @@ export function createAdminRoutes(
       initialized: owners.length > 0,
       requiresSetup,
       // The UI needs to know a secret is required, never the secret itself.
-      tokenRequired: requiresSetup && requireSetupToken,
+      tokenRequired: requiresSetup && setupMode === "token",
+      setupMode: requiresSetup ? setupMode : undefined,
     });
   });
 
@@ -222,7 +232,7 @@ export function createAdminRoutes(
       throw new VellumError("INVALID_ARGUMENT", "A JSON body is required to initialize the master owner");
     }
 
-    if (requireSetupToken) {
+    if (setupMode === "token") {
       const presented = c.req.header("x-setup-token") ??
         (typeof body["setupToken"] === "string" ? body["setupToken"] : undefined);
       if (!isSetupTokenValid(presented)) {
@@ -240,6 +250,13 @@ export function createAdminRoutes(
 
     if (!name || !email) {
       throw new VellumError("INVALID_ARGUMENT", "Name and email are required to initialize master owner");
+    }
+    if (setupMode === "email" && email !== ownerEmail) {
+      throw new VellumError(
+        "PERMISSION_DENIED",
+        "This email is not allowed to initialize the Master Owner",
+        { reason: "OWNER_EMAIL_MISMATCH" }
+      );
     }
     if (password.length < 8) {
       throw new VellumError("INVALID_ARGUMENT", "Master owner password must be at least 8 characters");
@@ -271,7 +288,7 @@ export function createAdminRoutes(
       targetId: user.id,
       actorType: "owner",
       actorUserId: user.id,
-      metadata: { email, name, platformRole: "owner" },
+      metadata: { email, name, platformRole: "owner", setupMode },
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
     });

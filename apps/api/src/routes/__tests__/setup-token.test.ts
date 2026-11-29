@@ -7,14 +7,14 @@ import { createAdminRoutes } from "../admin.js";
 
 const SETUP_TOKEN = "super-secret-one-time-bootstrap-token-123456";
 
-function setupApp() {
+function setupApp(opts: { setupToken?: string; requireSetupToken?: boolean; ownerEmail?: string } = { setupToken: SETUP_TOKEN, requireSetupToken: true }) {
   const platform = createVellumPlatform();
   const admin = createAdminRoutes(
     platform.controlStore,
     platform.dataStore,
     platform.sessionService,
     platform.superAdminSessionService,
-    { setupToken: SETUP_TOKEN, requireSetupToken: true }
+    opts
   );
   const app = new Hono();
   app.onError(errorHandler);
@@ -83,5 +83,31 @@ describe("one-time Master Owner setup token", () => {
 
     const replay = await app.request(ownerRequest(SETUP_TOKEN, "second@vellum.dev"));
     expect(replay.status).toBe(409);
+  });
+});
+
+describe("first-owner setup without a manual token", () => {
+  it("open mode: no token is advertised or required, the first account claims ownership and setup closes", async () => {
+    const { app } = setupApp({});
+    const status = (await (await app.request("/v1/admin/setup-status")).json()) as Record<string, unknown>;
+    expect(status).toMatchObject({ requiresSetup: true, tokenRequired: false, setupMode: "open" });
+    expect((await app.request(ownerRequest())).status).toBe(201);
+    expect((await app.request(ownerRequest(undefined, "second@vellum.dev"))).status).toBe(409);
+  });
+
+  it("email-locked mode: no token, but only the configured email may claim ownership", async () => {
+    const { app } = setupApp({ ownerEmail: "Me@Example.com" });
+    const status = (await (await app.request("/v1/admin/setup-status")).json()) as Record<string, unknown>;
+    expect(status).toMatchObject({ tokenRequired: false, setupMode: "email" });
+    const denied = await app.request(ownerRequest(undefined, "attacker@evil.test"));
+    expect(denied.status).toBe(403);
+    expect(JSON.stringify(await denied.json())).toContain("OWNER_EMAIL_MISMATCH");
+    expect((await app.request(ownerRequest(undefined, "me@example.com"))).status).toBe(201);
+  });
+
+  it("a configured token still wins over the email lock", async () => {
+    const { app } = setupApp({ setupToken: SETUP_TOKEN, requireSetupToken: true, ownerEmail: "me@example.com" });
+    expect((await app.request(ownerRequest(undefined, "me@example.com"))).status).toBe(401);
+    expect((await app.request(ownerRequest(SETUP_TOKEN, "me@example.com"))).status).toBe(201);
   });
 });

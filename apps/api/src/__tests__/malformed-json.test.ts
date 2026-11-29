@@ -10,6 +10,12 @@ describe("malformed transport JSON", () => {
     expect(result.status).toBe(400);
     expect(await result.json()).toMatchObject({ error: { code: "INVALID_ARGUMENT", message: expect.stringContaining("Malformed JSON") } });
   });
+  it.each(["/v1/auth/sign-up/email", "/v1/admin/setup-owner"])("returns 400, not 500, for a POST to %s with no content type and no body", async (path) => {
+    const platform = createVellumPlatform();
+    const result = await platform.fetch(new Request(`http://localhost${path}`, { method: "POST" }));
+    expect(result.status).toBe(400);
+    expect(await result.json()).toMatchObject({ error: { code: "INVALID_ARGUMENT" } });
+  });
   it("accepts bodyless GET with a JSON content type", async () => {
     const platform = createVellumPlatform();
     const result = await platform.fetch(new Request("http://localhost/v1/health", { headers: { "content-type": "application/json" } }));
