@@ -40,6 +40,7 @@ import { createConsoleRoutes } from "./routes/console.js";
 import { createMfaRoutes } from "./routes/mfa.js";
 import { createUsageRoutes } from "./routes/usage.js";
 import { createPlatformCostRoutes } from "./routes/platform-cost.js";
+import { createAutoIndexAdminRoutes } from "./routes/admin-auto-index.js";
 import { platformUsageMetering } from "./middleware/platform-usage.js";
 import { createAuthEndUserRoutes } from "./routes/auth-enduser.js";
 import { createAuthCustomerAdminRoutes } from "./routes/auth-customer-admin.js";
@@ -541,6 +542,9 @@ export function createVellumApp(platform: VellumPlatformContext): Hono {
 
   // 4.3.1 Platform cost accounting (operator-only reads, price-book write)
   app.route("/v1", createPlatformCostRoutes(platform.controlStore, platform.superAdminSessionService, platformUsageTotals));
+
+  // 4.3.2 Auto-indexing switch and KPIs (operator reads, main-admin writes)
+  app.route("/v1", createAutoIndexAdminRoutes(platform.controlStore, platform.superAdminSessionService));
 
   // 4.4 End-User Auth REST tiers (project-scoped, customer admin, super admin)
   app.route(
