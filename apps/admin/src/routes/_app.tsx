@@ -45,6 +45,7 @@ import {
   Gauge,
   Calculator,
   DatabaseZap,
+  Sparkles,
   Settings2,
 } from "lucide-react";
 
@@ -74,6 +75,7 @@ type AdminRoute =
   | "/plan-simulator"
   | "/index-health"
   | "/platform-settings"
+  | "/auto-indexing"
   | "/auth"
   | "/team";
 
@@ -102,6 +104,7 @@ const NAV_ITEMS: Array<{
   { id: "metering", labelKey: "admin.metering.navLabel", to: "/metering", icon: Gauge },
   { id: "plan-simulator", labelKey: "admin.simulator.navLabel", to: "/plan-simulator", icon: Calculator },
   { id: "index-health", labelKey: "admin.indexHealth.navLabel", to: "/index-health", icon: DatabaseZap },
+  { id: "auto-indexing", labelKey: "admin.autoIndex.navLabel", to: "/auto-indexing", icon: Sparkles },
   { id: "platform-settings", labelKey: "admin.settings.navLabel", to: "/platform-settings", icon: Settings2 },
   { id: "auth", labelKey: "adminAuth.navLabel", to: "/auth", icon: ShieldCheck },
   { id: "team", labelKey: "admin.team.navLabel", to: "/team", icon: Users },

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { createRoute } from "@tanstack/react-router";
+import { createRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Route as appRoute } from "../_app.js";
 import { adminFetch } from "../../lib/api.js";
@@ -66,6 +66,7 @@ function renderValue(value: unknown): string {
 
 function PlatformSettingsPage() {
   const { t } = useI18n();
+  const navigate = useNavigate();
 
   const settingsQuery = useQuery({
     queryKey: ["admin", "platform-settings"],
@@ -178,6 +179,15 @@ function PlatformSettingsPage() {
             </div>
           </div>
 
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 text-xs"
+            onClick={() => void navigate({ to: "/auto-indexing" })}
+          >
+            <Sparkles className="size-3.5" />
+            {t("admin.settings.openEngine")}
+          </Button>
         </CardContent>
       </Card>
 

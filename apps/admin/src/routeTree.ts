@@ -20,6 +20,7 @@ import { Route as meteringRoute } from "./routes/_app/metering.js";
 import { Route as planSimulatorRoute } from "./routes/_app/plan-simulator.js";
 import { Route as indexHealthRoute } from "./routes/_app/index-health.js";
 import { Route as platformSettingsRoute } from "./routes/_app/platform-settings.js";
+import { Route as autoIndexingRoute } from "./routes/_app/auto-indexing.js";
 
 const authWithChildren = authRoute.addChildren([
   loginRoute,
@@ -41,6 +42,7 @@ const appWithChildren = appRoute.addChildren([
   planSimulatorRoute,
   indexHealthRoute,
   platformSettingsRoute,
+  autoIndexingRoute,
   authControlRoute,
   teamRoute,
 ]);
