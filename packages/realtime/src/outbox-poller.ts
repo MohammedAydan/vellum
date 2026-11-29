@@ -276,6 +276,20 @@ export class OutboxPoller implements OutboxPollerPort {
    */
   public initializeTenantNow(projectId: string): void {
     if (this.closed) return;
+    const key = this.keyFor(projectId);
+    // A tenant that sat idle on this instance is restarted from the database's current position the
+    // next time pollAll() sees a live client. When this hook has just fixed the watermark for a new
+    // session, that restart would move it forward again and skip everything written since the
+    // subscription snapshot (the first writes made right after subscribing were lost). The session
+    // that is starting now owns the fresh watermark, so the idle marker is cleared here, and a stale
+    // entry from before the idle period is replaced once, before the new watermark is taken.
+    if (this.skippedIdle.delete(key)) {
+      const stale = this.tenants.get(key);
+      if (stale && !stale.inFlight) {
+        if (stale.retryTimer) clearTimeout(stale.retryTimer);
+        this.tenants.delete(key);
+      }
+    }
     const entry = this.registerTenant({ projectId });
     if (entry.initialized) return;
     const task = (async () => {
