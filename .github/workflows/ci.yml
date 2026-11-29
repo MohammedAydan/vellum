@@ -347,6 +347,9 @@ jobs:
       - name: Wildcard index PostgreSQL integration (required, no silent skip)
         run: WILDCARD_PG_TEST=1 corepack pnpm exec vitest run tests/integration/wildcard-index-pg.test.ts
 
+      - name: Auto-indexing PostgreSQL integration (required, no silent skip)
+        run: AUTO_INDEX_PG_TEST=1 corepack pnpm exec vitest run tests/integration/auto-index-pg.test.ts
+
       - name: Scan cap PostgreSQL integration (required, no silent skip)
         run: SCAN_PG_TEST=1 corepack pnpm exec vitest run tests/integration/scan-cap-pg.test.ts
 
