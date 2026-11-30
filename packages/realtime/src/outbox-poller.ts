@@ -96,6 +96,9 @@ export interface OutboxPollerOptions {
 /** Delay before re-draining a tenant whose notified seq is still above the safe watermark. */
 const GAP_REDRAIN_MS = 100;
 
+/** An entry untouched for longer than this when a client connects is restarted from the database position. */
+const STALE_ENTRY_MS = 5_000;
+
 const LISTEN_RETRY_MS = 15_000;
 
 /** A drain running longer than this is treated as stuck (for example on a connection that died) and replaced. */
@@ -109,6 +112,8 @@ interface TenantState extends TenantContext {
   inFlight: boolean;
   /** Start time and generation of the running drain, so a drain stuck on a dead connection can be replaced. */
   drainStartedAt: number;
+  /** Last time this entry was created, initialized or drained; an entry untouched for a while is stale. */
+  touchedAt: number;
   drainGen: number;
   currentTask: Promise<void> | null;
   /** Set when a NOTIFY arrives while drain() is already in flight so we re-drain immediately. */
@@ -369,8 +374,10 @@ export class OutboxPoller implements OutboxPollerPort {
       if (live.has(key) && this.skippedIdle.delete(key)) {
         // The tenant had no client for a while, so its watermark is stale. Start it again from the database's
         // current position instead of replaying everything written in the meantime to the new client.
+        // Only an entry that really sat unused is restarted. One that a session start created or drained a moment
+        // ago owns a fresh watermark, and moving it forward would skip writes made since the subscription snapshot.
         const stale = this.tenants.get(key);
-        if (stale && !stale.inFlight) {
+        if (stale && !stale.inFlight && now - stale.touchedAt > STALE_ENTRY_MS) {
           if (stale.retryTimer) clearTimeout(stale.retryTimer);
           this.tenants.delete(key);
         }
@@ -442,6 +449,7 @@ export class OutboxPoller implements OutboxPollerPort {
         initialized: false,
         inFlight: false,
         drainStartedAt: 0,
+        touchedAt: Date.now(),
         drainGen: 0,
         currentTask: null,
         pendingRescan: false,
@@ -492,6 +500,7 @@ export class OutboxPoller implements OutboxPollerPort {
       }
       entry.watermark = seq;
       entry.initialized = true;
+      entry.touchedAt = Date.now();
     }
   }
 
@@ -523,6 +532,7 @@ export class OutboxPoller implements OutboxPollerPort {
     entry.inFlight = true;
     entry.pendingRescan = false;
     entry.drainStartedAt = Date.now();
+    entry.touchedAt = entry.drainStartedAt;
     const gen = ++entry.drainGen;
     const startedAt = entry.drainStartedAt;
 

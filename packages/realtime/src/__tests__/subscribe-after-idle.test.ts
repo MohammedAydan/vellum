@@ -54,3 +54,40 @@ describe("outbox poller: first events after a client connects to an idle project
     await poller.stop();
   });
 });
+
+describe("outbox poller: idle marker set between the session start hook and the client becoming live", () => {
+  it("does not restart a freshly initialized entry (events after the snapshot are delivered)", async () => {
+    let head = 10;
+    const rows: Array<{ seqId: string; projectId: string }> = [];
+    const store = {
+      queryOutboxSafeWatermark: async () => String(head),
+      queryOutboxSince: async (_c: unknown, after: string, upper?: string) =>
+        rows.filter((r) => BigInt(r.seqId) > BigInt(after) && (upper === undefined || BigInt(r.seqId) <= BigInt(upper))),
+    };
+    const delivered: string[] = [];
+    const connections = new Map<string, { authenticated: boolean; closed: boolean; projectId: string }>();
+    const poller = new OutboxPoller({
+      bus,
+      dataStore: store as never,
+      sink: {
+        connections,
+        notifyCommittedEvents: async (_p: string, evs: Array<{ seqId: string }>) => { for (const e of evs) delivered.push(e.seqId); },
+      } as never,
+      pollIntervalMs: 50,
+    });
+    await poller.start();
+
+    // The hook runs while the session is not yet visible to the poller: a tick marks the tenant idle.
+    poller.initializeTenantNow(P);
+    await new Promise((r) => setTimeout(r, 120));
+
+    // The write lands after the subscription snapshot, then the session becomes visible.
+    head = 11;
+    rows.push({ seqId: "11", projectId: P });
+    connections.set("s1", { authenticated: true, closed: false, projectId: P });
+
+    await new Promise((r) => setTimeout(r, 400));
+    expect(delivered).toContain("11");
+    await poller.stop();
+  });
+});
